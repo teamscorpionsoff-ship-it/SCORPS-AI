@@ -1,5 +1,6 @@
 import os, requests, streamlit as st
 from html import escape
+from pathlib import Path
 from urllib.parse import urlsplit
 
 st.set_page_config(page_title='Scorpions AI',page_icon='🦂',layout='wide')
@@ -14,11 +15,16 @@ api_origin=urlsplit(API)
 if api_origin.username or api_origin.password or api_origin.query or api_origin.fragment or api_origin.path:
     st.error('API_BASE_URL must contain only the backend origin, with no credentials, path or query.')
     st.stop()
-st.markdown('''<style>
-.stApp{background:#0b1020;color:#f2f4fb}.block-container{max-width:1120px;padding-top:2rem}
-[data-testid="stSidebar"]{background:#11182b}.hero{padding:28px;border:1px solid #27324a;border-radius:18px;background:linear-gradient(125deg,#192444,#11182b)}
-.muted{color:#aab4ca}.stButton>button{border-radius:10px}
-</style>''',unsafe_allow_html=True)
+st.markdown('<style>'+Path(__file__).with_name('theme.css').read_text(encoding='utf-8')+'</style>',unsafe_allow_html=True)
+
+def page_heading(title,subtitle):
+    st.markdown(f'<div class="page-heading"><div class="eyebrow">YOUR WORKSPACE</div><h1>{escape(title)}</h1><p>{escape(subtitle)}</p></div>',unsafe_allow_html=True)
+
+def empty_state(title,description):
+    st.markdown(f'<div class="empty-state"><div class="empty-symbol">◇</div><strong>{escape(title)}</strong><p>{escape(description)}</p></div>',unsafe_allow_html=True)
+
+def navigate(destination):
+    st.session_state.workspace_page=destination
 def api(path,method='get',**kw):
     raw=kw.pop('raw',False)
     headers=kw.pop('headers',{}); token=st.session_state.get('token')
@@ -37,39 +43,54 @@ def api(path,method='get',**kw):
     except requests.RequestException: st.error('The backend request failed. Verify the API origin in Streamlit app settings.'); return None
     except ValueError: st.error('The backend returned an unexpected response. Please retry shortly.'); return None
 
-st.sidebar.markdown('## 🦂 Scorpions AI')
-st.sidebar.caption('Backend: '+(api_origin.hostname or 'invalid origin'))
+st.sidebar.markdown('<div class="brand"><div class="brand-mark">S</div><div><div class="brand-name">Scorpions<span> AI</span></div><div class="brand-sub">YOUR EVERYDAY ADVANTAGE</div></div></div>',unsafe_allow_html=True)
 if 'token' not in st.session_state:
     mode=st.sidebar.radio('Account',['Sign in','Create account'])
-    with st.form('auth'):
-        email=st.text_input('Email'); name=st.text_input('Name') if mode=='Create account' else ''
-        password=st.text_input('Password',type='password'); go=st.form_submit_button(mode)
+    story,account=st.columns([1.15,1],gap='large')
+    with story:
+        st.markdown('<div class="login-story"><div class="eyebrow">MEET YOUR PERSONAL COMMAND CENTER</div><h1>Big ideas.<br><span>Clearer days.</span></h1><p>Bring your tasks, thoughts, research and everyday work into one focused space.</p><div class="login-tags"><span class="pill">✦ AI assistant</span><span class="pill">◷ Daily planning</span><span class="pill">◇ Personal memory</span></div><div class="orbit" aria-hidden="true"><div class="orbit-ring"></div><div class="orbit-ring second"></div><div class="orbit-core">✦</div><div class="orbit-point"></div></div></div>',unsafe_allow_html=True)
+    with account:
+        with st.form('auth'):
+            welcome='Welcome back.' if mode=='Sign in' else 'Make room for more.'
+            st.markdown(f'<div class="form-intro"><h2>{welcome}</h2><p>Sign in to your personal workspace.</p></div>' if mode=='Sign in' else f'<div class="form-intro"><h2>{welcome}</h2><p>Create your personal workspace to get started.</p></div>',unsafe_allow_html=True)
+            email=st.text_input('Email',placeholder='you@example.com'); name=st.text_input('Name',placeholder='What should we call you?') if mode=='Create account' else ''
+            password=st.text_input('Password',type='password'); go=st.form_submit_button(mode,type='primary',use_container_width=True)
+        st.markdown('<div class="privacy-note">Your workspace belongs to you. Google connections are optional, and emails require your explicit approval before sending.</div>',unsafe_allow_html=True)
     if go:
         payload={'email':email,'password':password}
         if mode=='Create account': payload['name']=name
         result=api('/api/auth/'+('login' if mode=='Sign in' else 'register'),'post',json=payload)
         if result: st.session_state.token=result['token']; st.session_state.user=result['user']; st.rerun()
-    st.markdown('<div class="hero"><h1>Personal staff for everyone.</h1><p class="muted">One intelligent assistant for tasks, plans, research and everyday work.</p><b>AI demo available · Workspace data is stored by your configured backend.</b></div>',unsafe_allow_html=True)
     st.stop()
 
 user=st.session_state.get('user') or api('/api/me') or {'name':'there'}
-page=st.sidebar.radio('Workspace',['Overview','Assistant','Tasks','Planner','Memory','Research','Documents','Email & Calendar','Settings'])
-st.sidebar.caption('Signed in as '+user.get('name','user'))
+nav_icons={'Overview':'◈','Assistant':'✦','Tasks':'☑','Planner':'◷','Memory':'◇','Research':'⌕','Documents':'▤','Email & Calendar':'↗','Settings':'⚙'}
+page=st.sidebar.radio('Workspace',list(nav_icons),key='workspace_page',format_func=lambda item:nav_icons[item]+'   '+item)
+st.sidebar.markdown(f'<div class="sidebar-note">PERSONAL WORKSPACE<br><strong>{escape(user.get("name","user"))}</strong><br>Focus on what moves you forward.</div>',unsafe_allow_html=True)
 if st.sidebar.button('Sign out'): st.session_state.clear(); st.rerun()
 
 if page=='Overview':
-    st.markdown(f'<div class="hero"><h1>Good to see you, {escape(user.get("name","there"))}.</h1><p class="muted">Your personal workspace, organized in one place.</p></div>',unsafe_allow_html=True)
     tasks=api('/api/tasks') or []; pending=[t for t in tasks if t['status']!='completed']
     status=api('/api/config/status') or {}
-    a,b,c=st.columns(3); a.metric('Active tasks',len(pending)); b.metric('Completed',len(tasks)-len(pending)); c.metric('AI mode','Live Groq' if status.get('provider')=='groq' else 'Demo')
-    st.subheader('Your tasks')
-    if tasks: st.dataframe(tasks,use_container_width=True,hide_index=True)
-    else: st.info('Nothing on your list yet. Add a task or ask your assistant.')
-    if st.button('Plan my tasks'):
-        result=api('/api/plan')
-        if result: st.dataframe(result['items'],use_container_width=True,hide_index=True)
+    live=status.get('provider')=='groq'
+    ai_label='Live Groq' if live else 'Demo mode'
+    completed=len(tasks)-len(pending)
+    progress=round(completed/len(tasks)*100) if tasks else 0
+    st.markdown(f'<div class="hero"><div class="eyebrow">LESS FRICTION. MORE MOMENTUM.</div><h1>Your day, with a little<br>more possibility.</h1><p>Good to see you, {escape(user.get("name","there"))}. Pick up where you left off, or make space for something new.</p><div class="hero-bottom"><span class="pill {"live" if live else ""}"><span class="status-dot"></span>{ai_label}</span><span class="pill">Your personal workspace</span></div></div>',unsafe_allow_html=True)
+    st.markdown(f'<div class="metric-grid"><div class="metric-card"><div class="metric-label">ON YOUR RADAR</div><div class="metric-value">{len(pending):02d}</div><div class="metric-foot">Active tasks to move forward</div></div><div class="metric-card"><div class="metric-label">MOMENTUM</div><div class="metric-value mint">{completed:02d}</div><div class="metric-foot">Tasks completed · {progress}% of your list</div><div class="progress-track"><div class="progress-fill" style="width:{progress}%"></div></div></div><div class="metric-card"><div class="metric-label">YOUR ASSISTANT</div><div class="metric-value">{"Live AI" if live else "Demo"}</div><div class="metric-foot">{"Powered by Groq" if live else "Credential-free demo available"}</div></div></div>',unsafe_allow_html=True)
+    st.markdown('<div class="section-label">Where do we start?<small>MAKE YOUR NEXT MOVE</small></div>',unsafe_allow_html=True)
+    for col,icon,title,copy,button,target in zip(st.columns(3),['✦','☑','◷'],['Think it through','Clear your head','Find your focus'],['A fresh perspective, an explanation, or help with your next idea.','Turn everything on your mind into a list you can act on.','Bring your active tasks into a tentative plan for the day.'],['Open assistant ↗','Manage tasks ↗','Build my plan ↗'],['Assistant','Tasks','Planner']):
+        with col:
+            with st.container(border=True):
+                st.markdown(f'<div class="launch-icon">{icon}</div><div class="launch-title">{title}</div><div class="launch-copy">{copy}</div>',unsafe_allow_html=True)
+                st.button(button,key='launch_'+target,on_click=navigate,args=(target,),use_container_width=True)
+    st.markdown('<div class="section-label">On your radar<small>YOUR NEXT FIVE TASKS</small></div>',unsafe_allow_html=True)
+    if pending:
+        for task in pending[:5]:
+            st.markdown(f'<div class="task-preview"><div class="task-check"></div><div><div class="task-name">{escape(task["title"])}</div><div class="task-meta">{escape(task.get("due_date") or "No due date")} · {escape(task.get("status","pending").replace("_"," "))}</div></div><span class="task-badge">{escape(task.get("priority","medium"))}</span></div>',unsafe_allow_html=True)
+    else: empty_state('A little breathing room.','Your active list is clear. Add a task whenever you are ready for the next thing.')
 elif page=='Assistant':
-    st.title('Assistant')
+    page_heading('A good place to think.','Explore an idea, untangle a question, or get a fresh perspective.')
     status=api('/api/config/status') or {}
     live=status.get('provider')=='groq'
     st.caption('Live Groq chat. Messages are sent to Groq; no email, calendar or task actions are executed from chat.' if live else 'AI demo uses deterministic actions. Live AI is not enabled in this deployment.')
@@ -91,7 +112,7 @@ elif page=='Assistant':
             st.warning('No completed response was added. Your message is below so you can copy it and retry.')
             st.code(prompt,language=None)
 elif page=='Tasks':
-    st.title('Tasks');
+    page_heading('Make room for what matters.','Capture the details. Choose a priority. Take the next step.')
     with st.form('new_task',clear_on_submit=True):
         title=st.text_input('Task'); cols=st.columns(3); due=cols[0].text_input('Due date (YYYY-MM-DD)'); priority=cols[1].selectbox('Priority',['low','medium','high','urgent']); duration=cols[2].number_input('Estimated minutes',min_value=0,step=15)
         desc=st.text_area('Notes'); submit=st.form_submit_button('Add task')
@@ -105,13 +126,14 @@ elif page=='Tasks':
         if cols[2].button('Delete',key=f"del{t['id']}"): api(f"/api/tasks/{t['id']}",'delete'); st.rerun()
     if not items: st.info('No tasks yet. Use the form above to add your first.')
 elif page=='Planner':
-    st.title('Planner'); st.info('Tentative local plan; no connected calendar. Missing durations are estimated as 60 minutes.')
+    page_heading('A little structure. More focus.','A tentative schedule built from your active tasks. Nothing is added to Google Calendar.')
+    st.info('Missing durations are estimated as 60 minutes. This plan does not modify your calendar.')
     result=api('/api/plan')
     if result:
         if result['items']: st.dataframe(result['items'],use_container_width=True,hide_index=True)
         else: st.success('No active tasks to plan.')
 elif page=='Memory':
-    st.title('Personal memory'); st.caption('Only store information you choose to save. You can delete it at any time.')
+    page_heading('Keep the useful things close.','Save the details you choose to remember. Remove them whenever you want.')
     with st.form('memory'): content=st.text_area('Memory to save'); save=st.form_submit_button('Save memory')
     if save and content:
         if api('/api/memories','post',json={'content':content}): st.rerun()
@@ -119,7 +141,7 @@ elif page=='Memory':
         a,b=st.columns([8,1]); a.write(m['content'])
         if b.button('Delete',key='mem'+str(m['id'])): api('/api/memories/'+str(m['id']),'delete'); st.rerun()
 elif page=='Research':
-    st.title('Research')
+    page_heading('Follow your curiosity.','Find a starting point, explore the sources, and build your understanding.')
     status=api('/api/config/status') or {}
     st.caption('Wikipedia encyclopedia search. Your query is sent to Wikipedia. This is not general web or breaking-news search; no AI-generated citations are used.')
     with st.form('research_search'):
@@ -150,7 +172,7 @@ elif page=='Research':
                 if source.get('error'): st.error(source['error'])
                 st.write(source.get('text') or 'No readable text extracted.')
 elif page=='Documents':
-    st.title('Documents'); st.caption('Documents are stored privately by your configured backend. Upload only files you choose to share with this application.')
+    page_heading('Your reference shelf.','A private home for the documents you choose to share with this workspace.')
     f=st.file_uploader('Upload PDF, DOCX, TXT, MD or CSV',type=['pdf','docx','txt','md','csv'])
     if f and st.button('Upload document'):
         if api('/api/documents','post',files={'file':(f.name,f.getvalue(),f.type)}): st.rerun()
@@ -164,7 +186,7 @@ elif page=='Documents':
         if b.button('Delete',key='document'+str(doc['id'])):
             if api(f"/api/documents/{doc['id']}",'delete'): st.rerun()
 elif page=='Email & Calendar':
-    st.title('Email & Calendar')
+    page_heading('Stay connected. Stay in control.','Your messages and calendar, with a clear boundary between preparing and acting.')
     google=api('/api/integrations/google/status') or {}
     if not google.get('configured'):
         st.info('Google connection is not available yet. Your drafts still work; the app operator must finish Google setup.')
@@ -228,7 +250,14 @@ elif page=='Email & Calendar':
             if item['action']=='google_send_email': b.caption('Use the email review above to send.')
             elif b.button('Approve',key='approve'+str(item['id'])): api(f"/api/approvals/{item['id']}/approve",'post'); st.rerun()
             if c.button('Reject',key='reject'+str(item['id'])): api(f"/api/approvals/{item['id']}/reject",'post'); st.rerun()
-    st.caption('Approval is recorded only; no connected external action is performed.')
+    st.caption('Gmail sends only through the exact email review above. Other approvals are recorded without executing external actions.')
 elif page=='Settings':
-    st.title('Settings'); status=api('/api/config/status'); st.json(status or {})
-    st.markdown('Configure provider keys in `.env` on the backend host. Never paste keys into this page. Local demo remains available without keys.')
+    page_heading('Your workspace, at a glance.','See what is available and how your workspace is configured.')
+    status=api('/api/config/status') or {}
+    a,b,c=st.columns(3)
+    a.metric('Assistant','Live Groq' if status.get('provider')=='groq' else 'Demo')
+    b.metric('Research','Connected' if status.get('search_connected') else 'Disconnected')
+    c.metric('Environment',str(status.get('mode','Unknown')).capitalize())
+    st.info('Google connections are managed in Email & Calendar. Provider secrets are managed securely by the app operator, never through this page.')
+    with st.expander('Technical configuration'):
+        st.json(status)

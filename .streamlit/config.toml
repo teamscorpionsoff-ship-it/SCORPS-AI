@@ -5,6 +5,8 @@ port = 8501
 
 [theme]
 base = "dark"
-primaryColor = "#a5f36b"
-backgroundColor = "#0b1020"
-secondaryBackgroundColor = "#11182b"
+primaryColor = "#b4a0ff"
+backgroundColor = "#0e0f19"
+secondaryBackgroundColor = "#151626"
+textColor = "#f0effa"
+font = "sans serif"

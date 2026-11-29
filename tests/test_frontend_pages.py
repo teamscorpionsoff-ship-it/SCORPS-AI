@@ -38,3 +38,20 @@ def test_failed_task_submission_preserves_error(monkeypatch):
     app.text_input[0].set_value('Synthetic task')
     next(b for b in app.button if b.label=='Add task').click().run()
     assert app.error
+
+
+@pytest.mark.parametrize('button,target', [('Open assistant ↗','Assistant'),('Manage tasks ↗','Tasks'),('Build my plan ↗','Planner')])
+def test_dashboard_shortcuts_open_their_workspace(monkeypatch,button,target):
+    monkeypatch.setenv('API_BASE_URL','https://backend.example')
+    def response(url,**kwargs):
+        result=Mock(status_code=200)
+        result.json.return_value={'items':[]} if url.endswith('/api/plan') else ({'provider':'demo'} if url.endswith('/api/config/status') else [])
+        return result
+    monkeypatch.setattr(requests,'get',response)
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'frontend/Home.py'))
+    app.session_state['token']='synthetic-test-token'
+    app.session_state['user']={'name':'Synthetic'}
+    app.run()
+    next(b for b in app.button if b.label==button).click().run()
+    assert app.sidebar.radio[0].value==target
+    assert not app.exception
