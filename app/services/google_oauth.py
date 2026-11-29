@@ -12,7 +12,8 @@ from app.config import get_settings
 from app.db import session
 
 SCOPES={'gmail':'https://www.googleapis.com/auth/gmail.send',
-        'calendar':'https://www.googleapis.com/auth/calendar.events.owned.readonly'}
+        'calendar':'https://www.googleapis.com/auth/calendar.events.owned.readonly',
+        'calendar_write':'https://www.googleapis.com/auth/calendar.events.owned'}
 COOKIE='scorpions_google_nonce'
 COOKIE_PATH='/api/integrations/google'
 
@@ -50,12 +51,13 @@ def decrypt(payload):
 def status(uid):
     with session() as db:
         services={r['service'] for r in db.execute('SELECT service FROM google_tokens WHERE user_id=?',(uid,)).fetchall()}
-    return {'configured':configuration_ready(),'gmail_connected':'gmail' in services,'calendar_connected':'calendar' in services}
+    return {'configured':configuration_ready(),'gmail_connected':'gmail' in services,'calendar_connected':'calendar' in services,
+            'calendar_write_connected':'calendar_write' in services}
 
 
 def start(uid,service):
     require_setup()
-    if service not in SCOPES: raise HTTPException(422,'Choose gmail or calendar.')
+    if service not in SCOPES: raise HTTPException(422,'Choose gmail, calendar or calendar_write.')
     state=secrets.token_urlsafe(32)
     verifier=secrets.token_urlsafe(48)
     now=int(time.time())
@@ -168,7 +170,7 @@ def access_token(uid,service):
 
 
 def disconnect(uid,service):
-    if service not in SCOPES: raise HTTPException(422,'Choose gmail or calendar.')
+    if service not in SCOPES: raise HTTPException(422,'Choose gmail, calendar or calendar_write.')
     # Deleting locally immediately prevents all subsequent API access. Project
     # consent can additionally be removed in the Google Account permissions UI.
     with session() as db:

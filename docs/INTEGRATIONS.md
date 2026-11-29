@@ -6,7 +6,7 @@ Default provider is `demo`. To enable Groq, set `LLM_PROVIDER=groq`, `GROQ_API_K
 
 ## Google
 
-Google Gmail, Calendar, and Drive OAuth connectors, scopes, secure refresh-token storage, and redirect handling are not implemented. No Google data is accessed. A production integration needs a Google Cloud OAuth consent setup and exact production redirect URI before it can be considered available.
+Gmail sending and read-only Calendar use separate OAuth connections with encrypted token storage and refresh. Optional Calendar reminders request a separate owned-events write grant and create only the exact event approved in the workspace. Drive is not implemented. See GOOGLE_SETUP.md for scopes, consent, redirect configuration, testing limits and current verification status. Calendar write access and actual reminder delivery must not be claimed verified until real consent and an explicitly approved event test succeed.
 
 ## Search and storage
 

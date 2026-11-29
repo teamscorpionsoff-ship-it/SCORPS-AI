@@ -55,3 +55,34 @@ def test_dashboard_shortcuts_open_their_workspace(monkeypatch,button,target):
     next(b for b in app.button if b.label==button).click().run()
     assert app.sidebar.radio[0].value==target
     assert not app.exception
+
+
+def test_calendar_creation_requires_exact_review_and_checkbox(monkeypatch):
+    monkeypatch.setenv('API_BASE_URL','https://backend.example')
+    def get(url,**kwargs):
+        result=Mock(status_code=200)
+        result.json.return_value={'configured':True,'calendar_write_connected':True} if url.endswith('/google/status') else []
+        return result
+    calls=[]
+    def post(url,**kwargs):
+        calls.append((url,kwargs['json']))
+        result=Mock(status_code=200)
+        result.json.return_value=({'approval_id':123,'calendar':'primary','reminder_method':'popup',**kwargs['json']}
+                                  if url.endswith('/prepare') else {'created':True})
+        return result
+    monkeypatch.setattr(requests,'get',get)
+    monkeypatch.setattr(requests,'post',post)
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'frontend/Home.py'))
+    app.session_state['token']='synthetic-test-token'
+    app.session_state['user']={'name':'Synthetic'}
+    app.run().sidebar.radio[0].set_value('Email & Calendar').run()
+    next(field for field in app.text_input if field.label=='Event title').set_value('Synthetic reminder')
+    next(b for b in app.button if b.label=='Review event and reminder').click().run()
+    create=next(b for b in app.button if b.label=='Create approved event')
+    assert create.disabled and len(calls)==1
+    assert calls[0][1]['starts_at'].endswith('+05:30')
+    next(c for c in app.checkbox if c.label=='I approve creating this exact event and reminder now').check().run()
+    next(b for b in app.button if b.label=='Create approved event').click().run()
+    assert calls[-1][0].endswith('/calendar/events/create/123')
+    assert calls[-1][1]=={'approve_create':True}
+    assert not app.exception

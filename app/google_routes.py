@@ -6,6 +6,7 @@ from pydantic import BaseModel,Field
 from app.auth import current_user
 from app.config import get_settings
 from app.services import google_oauth as google
+from app.services.calendar_reminders import CalendarEventIn
 
 router=APIRouter(prefix='/api/integrations/google')
 HEADERS={'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
@@ -25,6 +26,10 @@ class SendIn(BaseModel):
     approve_send: bool=False
 
 
+class CreateEventIn(BaseModel):
+    approve_create: bool=False
+
+
 @router.get('/status')
 def status(u=Depends(current_user)): return google.status(u['id'])
 
@@ -37,7 +42,9 @@ def authorize(service:str,u=Depends(current_user)): return google.start(u['id'],
 def landing(ticket:str):
     if len(ticket)>200: raise HTTPException(400,'Invalid connection link.')
     service=google.preview(ticket)
-    permission='send email only after your separate approval in Scorpions AI' if service=='gmail' else 'read events on calendars you own, without modifying them'
+    permission={'gmail':'send email only after your separate approval in Scorpions AI',
+                'calendar':'read events on calendars you own, without modifying them',
+                'calendar_write':'create an event with a reminder on your primary calendar after you approve its exact details. Google grants management of owned calendar events; this application only exposes event creation'}[service]
     html=('<h1>Connect Google securely</h1><p>This connection requests permission to '+permission+'.</p>'
           '<form method="post" action="/api/integrations/google/begin">'
           '<input type="hidden" name="ticket" value="'+escape(ticket,quote=True)+'">'
@@ -81,6 +88,19 @@ def disconnect(service:str,u=Depends(current_user)): return google.disconnect(u[
 def events(u=Depends(current_user)):
     from app.services.google_actions import calendar_events
     return calendar_events(u['id'])
+
+
+@router.post('/calendar/events/prepare')
+def prepare_event(body:CalendarEventIn,u=Depends(current_user)):
+    from app.services.calendar_reminders import prepare_event
+    return prepare_event(u['id'],body)
+
+
+@router.post('/calendar/events/create/{approval_id}')
+def create_event(approval_id:int,body:CreateEventIn,u=Depends(current_user)):
+    if not body.approve_create: raise HTTPException(422,'Explicit approval is required to create this calendar event.')
+    from app.services.calendar_reminders import create_event
+    return create_event(u['id'],approval_id)
 
 
 @router.post('/gmail/drafts/{draft_id}/prepare')

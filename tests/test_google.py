@@ -229,3 +229,126 @@ def test_routes_require_authentication_and_explicit_send_confirmation(configured
             assert client.post('/api/integrations/google/gmail/send/1',json={'approve_send':False}).status_code==422
         finally: app.dependency_overrides.clear()
     configured[1].assert_not_called()
+
+
+def event_input(**overrides):
+    from datetime import datetime,timedelta,timezone
+    from app.services.calendar_reminders import CalendarEventIn
+    start=(datetime.now(timezone.utc)+timedelta(days=2)).replace(microsecond=0)
+    return CalendarEventIn(**{'title':'Synthetic reminder','description':'Synthetic notes',
+        'starts_at':start,'ends_at':start+timedelta(minutes=30),'time_zone':'UTC',
+        'reminder_minutes':10,**overrides})
+
+
+def connect_reminders():
+    with session() as db:
+        db.execute('INSERT INTO google_tokens(user_id,service,payload_cipher) VALUES(?,?,?)',
+                   (1,'calendar_write',google.encrypt({'access_token':'synthetic-access','refresh_token':'synthetic-refresh','expires_at':9999999999})))
+
+
+@pytest.mark.parametrize('overrides',[
+    {'title':'   '},{'time_zone':'Not/AZone'}, {'time_zone':'Asia/Kolkata'},
+    {'starts_at':'2030-01-01T09:00:00'}, {'reminder_minutes':40321},
+    {'starts_at':'2000-01-01T09:00:00Z'}, {'attendees':['unexpected@example.invalid']},
+])
+def test_calendar_event_rejects_invalid_or_unrequested_fields(overrides):
+    with pytest.raises(ValueError): event_input(**overrides)
+
+
+def test_event_rejects_reversed_end_and_elapsed_reminder():
+    from datetime import datetime,timedelta,timezone
+    now=datetime.now(timezone.utc)
+    with pytest.raises(ValueError): event_input(starts_at=now+timedelta(hours=1),ends_at=now+timedelta(minutes=30))
+    with pytest.raises(ValueError): event_input(starts_at=now+timedelta(minutes=5),ends_at=now+timedelta(hours=1),reminder_minutes=10)
+
+
+def test_reminder_scope_is_separate_from_existing_read_connection(configured):
+    with session() as db: db.execute('INSERT INTO google_tokens VALUES(?,?,?)',(1,'calendar',google.encrypt({'synthetic':True})))
+    start=google.start(1,'calendar_write')
+    ticket=parse_qs(urlsplit(start['url']).query)['ticket'][0]
+    url,nonce=google.begin(ticket)
+    assert parse_qs(urlsplit(url).query)['scope']==[google.SCOPES['calendar_write']]
+    configured[2].json.return_value['scope']=google.SCOPES['calendar_write']
+    code=google.callback(ticket,nonce,'synthetic-code','')
+    google.confirm(1,start['request_id'],code)
+    assert google.status(1)['calendar_connected'] and google.status(1)['calendar_write_connected']
+    google.disconnect(1,'calendar_write')
+    assert google.status(1)['calendar_connected'] and not google.status(1)['calendar_write_connected']
+
+
+def test_event_review_requires_write_connection_and_makes_no_external_call(configured):
+    from app.services.calendar_reminders import prepare_event
+    with pytest.raises(HTTPException): prepare_event(1,event_input())
+    connect_reminders()
+    preview=prepare_event(1,event_input())
+    assert preview['calendar']=='primary' and preview['reminder_method']=='popup'
+    configured[1].assert_not_called()
+
+
+def test_event_approval_is_immutable_isolated_and_single_use(configured):
+    from app.services.calendar_reminders import prepare_event,create_event
+    connect_reminders()
+    original=event_input()
+    preview=prepare_event(1,original)
+    original.title='Edited after review'
+    with pytest.raises(HTTPException): create_event(2,preview['approval_id'])
+    configured[1].assert_not_called()
+    result=create_event(1,preview['approval_id'])
+    assert result['created']
+    call=configured[1].call_args
+    assert call.args[0]=='https://www.googleapis.com/calendar/v3/calendars/primary/events'
+    assert call.kwargs['params']=={'sendUpdates':'none'}
+    payload=call.kwargs['json']
+    assert payload['summary']=='Synthetic reminder'
+    assert 'attendees' not in payload and 'recurrence' not in payload
+    assert payload['visibility']=='private'
+    assert payload['reminders']=={'useDefault':False,'overrides':[{'method':'popup','minutes':10}]}
+    assert payload['id']==result['event_id'] and len(result['event_id'])==64
+    with pytest.raises(HTTPException): create_event(1,preview['approval_id'])
+    assert configured[1].call_count==1
+
+
+@pytest.mark.parametrize('failure',[requests.Timeout('sensitive-detail'),Mock(status_code=500),Mock(status_code=403)])
+def test_event_failures_are_sanitized_and_never_retried(configured,failure):
+    from app.services.calendar_reminders import prepare_event,create_event
+    connect_reminders()
+    ident=prepare_event(1,event_input())['approval_id']
+    if isinstance(failure,Exception): configured[1].side_effect=failure
+    else: configured[1].return_value=failure
+    with pytest.raises(HTTPException) as error: create_event(1,ident)
+    assert 'sensitive-detail' not in error.value.detail
+    with pytest.raises(HTTPException): create_event(1,ident)
+    assert configured[1].call_count==1
+    with session() as db:
+        assert db.execute('SELECT status FROM approvals WHERE id=?',(ident,)).fetchone()['status'] in ('unknown','failed')
+
+
+def test_event_review_expiry_and_generic_approval_cannot_create(configured):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.auth import current_user
+    from app.services.calendar_reminders import prepare_event,create_event
+    connect_reminders()
+    ident=prepare_event(1,event_input())['approval_id']
+    with TestClient(app) as client:
+        assert client.post('/api/integrations/google/calendar/events/prepare',json={}).status_code==401
+        app.dependency_overrides[current_user]=lambda:{'id':1}
+        try:
+            assert client.post(f'/api/approvals/{ident}/approve').status_code==409
+            assert client.post(f'/api/integrations/google/calendar/events/create/{ident}',json={'approve_create':False}).status_code==422
+        finally: app.dependency_overrides.clear()
+    with session() as db:
+        row=db.execute('SELECT payload FROM approvals WHERE id=?',(ident,)).fetchone()
+        snapshot=json.loads(row['payload']); snapshot['prepared_at']=0
+        db.execute('UPDATE approvals SET payload=? WHERE id=?',(json.dumps(snapshot),ident))
+    with pytest.raises(HTTPException): create_event(1,ident)
+    configured[1].assert_not_called()
+
+
+def test_local_calendar_times_handle_dst_and_explicit_zone():
+    from datetime import date,time
+    from frontend.calendar_time import local_event_times
+    start,end=local_event_times(date(2030,1,1),time(9),date(2030,1,1),time(9,30),'Asia/Kolkata')
+    assert start.endswith('+05:30') and end.endswith('+05:30')
+    with pytest.raises(ValueError): local_event_times(date(2030,3,10),time(2,30),date(2030,3,10),time(4),'America/New_York')
+    with pytest.raises(ValueError): local_event_times(date(2030,11,3),time(1,30),date(2030,11,3),time(3),'America/New_York')

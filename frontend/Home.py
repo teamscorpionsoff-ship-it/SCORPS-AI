@@ -1,6 +1,9 @@
 import os, requests, streamlit as st
 from html import escape
 from pathlib import Path
+from datetime import datetime,timedelta,time as clock_time
+from zoneinfo import ZoneInfo
+from frontend.calendar_time import local_event_times
 from urllib.parse import urlsplit
 
 st.set_page_config(page_title='Scorpions AI',page_icon='🦂',layout='wide')
@@ -190,11 +193,13 @@ elif page=='Email & Calendar':
     google=api('/api/integrations/google/status') or {}
     if not google.get('configured'):
         st.info('Google connection is not available yet. Your drafts still work; the app operator must finish Google setup.')
-    st.caption('Gmail sends only after you review and approve an exact message. Calendar access is read-only. Google data is not sent to the AI model.')
-    for service,label in [('gmail','Gmail sending'),('calendar','Calendar reading')]:
+    st.caption('Gmail sends and Calendar event creation each require your exact approval. Calendar reading stays read-only. Google data is not sent to the AI model.')
+    if st.session_state.pop('calendar_created_notice',False): st.success('Google Calendar accepted your event and popup reminder.')
+    for service,label in [('gmail','Gmail sending'),('calendar','Calendar reading'),('calendar_write','Calendar reminders')]:
         connected=google.get(service+'_connected',False)
         st.subheader(label)
         st.caption('Connected' if connected else 'Disconnected')
+        if service=='calendar_write': st.caption('Optional separate permission to manage events you own. This app uses it only to create events you review; it does not edit or delete existing events.')
         if connected:
             if st.button('Disconnect '+label,key='disconnect_'+service):
                 if api('/api/integrations/google/'+service,'delete'): st.rerun()
@@ -218,6 +223,51 @@ elif page=='Email & Calendar':
     if google.get('calendar_connected') and 'google_events' in st.session_state:
         if st.session_state.google_events: st.dataframe(st.session_state.google_events,use_container_width=True,hide_index=True)
         else: st.info('No events returned for the next seven days.')
+    st.subheader('Create an event with a reminder')
+    st.caption('Creates one private event on your primary Google calendar, with a popup reminder and no guests. Notification delivery depends on your Google Calendar app and device settings.')
+    if not google.get('calendar_write_connected'):
+        st.info('Connect Calendar reminders above to enable event creation. Your existing read-only connection is unchanged.')
+    else:
+        tomorrow=(datetime.now(ZoneInfo('Asia/Kolkata'))+timedelta(days=1)).date()
+        with st.form('calendar_event'):
+            event_title=st.text_input('Event title',max_chars=200)
+            start_col,end_col=st.columns(2)
+            start_date=start_col.date_input('Start date',value=tomorrow)
+            start_time=start_col.time_input('Start time',value=clock_time(9,0))
+            end_date=end_col.date_input('End date',value=tomorrow)
+            end_time=end_col.time_input('End time',value=clock_time(9,30))
+            event_zone=st.text_input('Event time zone',value='Asia/Kolkata',help='An IANA time zone. Dates and times above are interpreted in this zone.')
+            reminder_minutes=st.number_input('Remind me before (minutes)',min_value=0,max_value=40320,value=10,step=5)
+            event_description=st.text_area('Event notes',max_chars=3000)
+            prepare=st.form_submit_button('Review event and reminder')
+        if prepare:
+            st.session_state.pop('calendar_event_preview',None)
+            try:
+                starts_at,ends_at=local_event_times(start_date,start_time,end_date,end_time,event_zone)
+            except ValueError as error: st.error(str(error))
+            else:
+                preview=api('/api/integrations/google/calendar/events/prepare','post',json={'title':event_title,'description':event_description,'starts_at':starts_at,'ends_at':ends_at,'time_zone':event_zone,'reminder_minutes':int(reminder_minutes)})
+                if preview: st.session_state.calendar_event_preview=preview
+        if st.session_state.get('calendar_event_preview'):
+            preview=st.session_state.calendar_event_preview
+            with st.container(border=True):
+                st.subheader('Exact event awaiting your approval')
+                st.write('Title: '+preview['title'])
+                st.write('Starts: '+preview['starts_at'])
+                st.write('Ends: '+preview['ends_at'])
+                st.write('Time zone: '+preview['time_zone'])
+                st.write('Popup reminder: '+str(preview['reminder_minutes'])+' minutes before')
+                st.caption('Destination: primary Google calendar · Private event · No guests')
+                if preview['description']: st.text(preview['description'])
+                create_approved=st.checkbox('I approve creating this exact event and reminder now',key='event_check_'+str(preview['approval_id']))
+                if st.button('Create approved event',disabled=not create_approved,type='primary'):
+                    result=api('/api/integrations/google/calendar/events/create/'+str(preview['approval_id']),'post',json={'approve_create':True})
+                    del st.session_state.calendar_event_preview
+                    if result:
+                        st.session_state.calendar_created_notice=True
+                        st.rerun()
+                    else: st.warning('Check Google Calendar before preparing another event. This approval cannot be retried automatically.')
+        st.link_button('Open Google Calendar','https://calendar.google.com/calendar/u/0/r')
     with st.form('draft'):
         recipient=st.text_input('Recipient (optional)'); subject=st.text_input('Subject'); body=st.text_area('Draft message',height=180); saved=st.form_submit_button('Save draft')
     if saved:
@@ -247,10 +297,10 @@ elif page=='Email & Calendar':
     for item in api('/api/approvals') or []:
         if item['status']=='pending':
             a,b,c=st.columns([5,1,1]); a.write(item['action'])
-            if item['action']=='google_send_email': b.caption('Use the email review above to send.')
+            if item['action'] in ('google_send_email','google_create_event'): b.caption('Use the exact email or event review above.')
             elif b.button('Approve',key='approve'+str(item['id'])): api(f"/api/approvals/{item['id']}/approve",'post'); st.rerun()
             if c.button('Reject',key='reject'+str(item['id'])): api(f"/api/approvals/{item['id']}/reject",'post'); st.rerun()
-    st.caption('Gmail sends only through the exact email review above. Other approvals are recorded without executing external actions.')
+    st.caption('Gmail sends and Calendar creation use only their exact reviews above. Other approvals are recorded without executing external actions.')
 elif page=='Settings':
     page_heading('Your workspace, at a glance.','See what is available and how your workspace is configured.')
     status=api('/api/config/status') or {}

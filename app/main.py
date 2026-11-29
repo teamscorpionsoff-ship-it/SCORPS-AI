@@ -284,8 +284,8 @@ def decide_approval(approval_id:int,decision:str,u=Depends(current_user)):
     if decision not in ('approve','reject'): raise HTTPException(422,'Decision must be approve or reject.')
     with session() as d:
         action=d.execute('SELECT action FROM approvals WHERE id=? AND user_id=?',(approval_id,u['id'])).fetchone()
-        if action and action['action']=='google_send_email' and decision=='approve':
-            raise HTTPException(409,'Review the exact email and use its dedicated Send approval button.')
+        if action and action['action'] in ('google_send_email','google_create_event') and decision=='approve':
+            raise HTTPException(409,'Review the exact action and use its dedicated approval control.')
         cur=d.execute('UPDATE approvals SET status=? WHERE id=? AND user_id=? AND status=?',( 'approved' if decision=='approve' else 'rejected',approval_id,u['id'],'pending'))
         if not cur.rowcount: raise HTTPException(404,'Pending approval not found.')
         return dict(d.execute('SELECT * FROM approvals WHERE id=?',(approval_id,)).fetchone())
