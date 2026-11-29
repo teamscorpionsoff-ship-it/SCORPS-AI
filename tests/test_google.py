@@ -125,11 +125,14 @@ def test_callback_cookie_and_no_tokens_in_response(configured):
         ticket=parse_qs(urlsplit(start['url']).query)['ticket'][0]
         first=client.post('/api/integrations/google/begin',data={'ticket':ticket},follow_redirects=False)
         assert first.status_code==303
+        assert "form-action 'self' https://accounts.google.com/o/oauth2/" in first.headers['content-security-policy']
         assert 'HttpOnly' in first.headers['set-cookie'] and 'SameSite=lax' in first.headers['set-cookie']
         state=parse_qs(urlsplit(first.headers['location']).query)['state'][0]
         done=client.get('/api/integrations/google/callback',params={'state':state,'code':'synthetic-code'})
         assert done.status_code==200
         assert done.headers['cache-control']=='no-store'
+        assert "form-action 'self'" in done.headers['content-security-policy']
+        assert 'accounts.google.com' not in done.headers['content-security-policy']
         assert 'synthetic-access' not in done.text and 'synthetic-refresh' not in done.text
 
 
@@ -147,6 +150,8 @@ def test_link_previews_do_not_consume_browser_binding(configured):
             assert 'set-cookie' not in landing.headers
             assert landing.headers['cache-control']=='no-store'
             assert "form-action 'self'" in landing.headers['content-security-policy']
+            assert 'https://accounts.google.com/o/oauth2/' in landing.headers['content-security-policy']
+            assert '*' not in landing.headers['content-security-policy']
         with session() as db:
             row=db.execute('SELECT * FROM google_oauth_flows WHERE state_hash=?',(start['request_id'],)).fetchone()
             assert row['browser_hash'] is None and row['used']==0

@@ -10,6 +10,10 @@ from app.services import google_oauth as google
 router=APIRouter(prefix='/api/integrations/google')
 HEADERS={'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
          'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}
+# Chromium applies form-action to the redirect after POST as well as its target.
+# Only this landing form may redirect to Google's fixed OAuth authorization path.
+LANDING_HEADERS={**HEADERS,'Content-Security-Policy':
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://accounts.google.com/o/oauth2/"}
 
 
 class ConfirmIn(BaseModel):
@@ -39,13 +43,13 @@ def landing(ticket:str):
           '<input type="hidden" name="ticket" value="'+escape(ticket,quote=True)+'">'
           '<button type="submit">Continue to Google</button></form>'
           '<p>Continue only if you started this connection from your signed-in Scorpions AI workspace.</p>')
-    return HTMLResponse(html,headers=HEADERS)
+    return HTMLResponse(html,headers=LANDING_HEADERS)
 
 
 @router.post('/begin',include_in_schema=False)
 def begin(ticket:str=Form(min_length=1,max_length=200)):
     url,nonce=google.begin(ticket)
-    response=RedirectResponse(url,status_code=303,headers=HEADERS)
+    response=RedirectResponse(url,status_code=303,headers=LANDING_HEADERS)
     response.set_cookie(google.COOKIE,nonce,max_age=600,secure=get_settings().app_env=='production',
                         httponly=True,samesite='lax',path=google.COOKIE_PATH)
     return response
