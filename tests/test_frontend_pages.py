@@ -5,6 +5,24 @@ from streamlit.testing.v1 import AppTest
 import requests
 
 
+def test_cloud_startup_without_repository_on_import_path(tmp_path):
+    import os
+    import subprocess
+    import sys
+    script=str(Path(__file__).resolve().parents[1] / 'frontend/Home.py')
+    check="""
+import sys
+from streamlit.testing.v1 import AppTest
+app=AppTest.from_file(sys.argv[1]).run(timeout=15)
+assert not app.exception, 'Frontend startup failed outside repository working directory'
+assert any(field.label=='Email' for field in app.text_input)
+"""
+    environment={**os.environ,'API_BASE_URL':'https://backend.example'}
+    result=subprocess.run([sys.executable,'-I','-c',check,script],cwd=tmp_path,
+                          env=environment,capture_output=True,text=True,timeout=45)
+    assert result.returncode==0, 'Isolated Streamlit startup failed; investigate subprocess locally without exposing environment values'
+
+
 @pytest.mark.parametrize('page', ['Overview','Assistant','Tasks','Planner','Memory','Research','Documents','Email & Calendar','Settings'])
 def test_workspace_pages_render_without_errors(monkeypatch,page):
     monkeypatch.setenv('API_BASE_URL','https://backend.example')

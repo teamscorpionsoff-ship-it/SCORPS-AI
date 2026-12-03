@@ -9,3 +9,5 @@ Sign-in and registration use native Streamlit forms. The remaining screens retai
 Responsive styles stack columns on smaller canvases and metric cards at phone widths. Keyboard focus indicators and reduced-motion preferences are preserved. Use semantic Streamlit test IDs for styling, and visually inspect after Streamlit upgrades because widget markup can change.
 
 Verification: all nine workspace screens render in AppTest; dashboard shortcut tests confirm navigation. Desktop and 400-pixel Chrome previews were reviewed with loopback-only synthetic data. The preview API is temporary, ignored development material and is not part of public deployment.
+
+Streamlit Cloud can launch the script without the repository root on Python's import path. Home.py resolves its own frontend directory before importing calendar_time, and reads CSS relative to the script. The isolated startup regression test runs AppTest from a different working directory with Python isolated mode; keep it passing when adding local frontend helpers.

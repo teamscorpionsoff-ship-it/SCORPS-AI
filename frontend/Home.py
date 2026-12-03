@@ -1,9 +1,15 @@
 import os, requests, streamlit as st
+import sys
 from html import escape
 from pathlib import Path
 from datetime import datetime,timedelta,time as clock_time
 from zoneinfo import ZoneInfo
-from frontend.calendar_time import local_event_times
+# Cloud runs this file with frontend/ on its path, not the repository root.
+# Resolve our local helper explicitly so startup also works from other cwd values.
+FRONTEND_DIR=Path(__file__).resolve().parent
+if str(FRONTEND_DIR) not in sys.path:
+    sys.path.insert(0,str(FRONTEND_DIR))
+from calendar_time import local_event_times
 from urllib.parse import urlsplit
 
 st.set_page_config(page_title='Scorpions AI',page_icon='🦂',layout='wide')
